@@ -1,5 +1,5 @@
-import { PluginSettingTab, type Notice, type SettingDefinitionItem } from 'obsidian';
-import { sponsorsSettingItems, redrawKeepFocus } from './license/github-obsidian';
+import { PluginSettingTab, type Notice, type SettingDefinitionItem, type Setting } from 'obsidian';
+import { sponsorsSettingItems, redrawKeepFocus, proNoticeKind, renderProValueCard } from './license/github-obsidian';
 import {
 	DEFAULT_BODY,
 	DEFAULT_DAILY_FORMAT,
@@ -176,6 +176,7 @@ export class CallNotesSyncSettingTab extends PluginSettingTab {
 	productSettingDefinitions(): SettingDefinitionItem[] {
 		const example = renderFileName(this.plugin.settings.template, SAMPLE, 0);
 		return [
+			{ name: 'Pro catalog value', visible: () => !this.plugin.pro || proNoticeKind(this.plugin.pro) === 'pitch', render: (setting: Setting) => { setting.settingEl.empty(); renderProValueCard(setting.settingEl, { pluginId: 'call-notes-sync', surface: 'settings', detail: PRO_UI.proSummary }); } },
 			...(this.plugin.pro ? sponsorsSettingItems(this.plugin.pro, PRO_UI) : []),
 			{
 				name: 'Fathom API key',
