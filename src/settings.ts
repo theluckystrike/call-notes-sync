@@ -59,8 +59,8 @@ const secretId = (v: unknown, fallback: string): string => (typeof v === 'string
 const text = (v: unknown, fallback: string, max: number): string => (typeof v === 'string' ? v.slice(0, max) : fallback);
 
 /** Fills gaps and drops bad values from saved data, so old or hand-edited data.json never breaks the plugin. */
-export function normalizeSettings(saved: Partial<CallNotesSyncSettings> | null | undefined): CallNotesSyncSettings {
-	const s = saved ?? {};
+export function normalizeSettings(saved: unknown): CallNotesSyncSettings {
+	const s = (typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? saved : {}) as Partial<CallNotesSyncSettings>;
 	const heading = typeof s.dailyHeading === 'string' && /^#{1,6}\s+\S/.test(s.dailyHeading.trim()) ? s.dailyHeading.trim().slice(0, 80) : DEFAULT_DAILY_HEADING;
 	return {
 		fathomSecretId: secretId(s.fathomSecretId, DEFAULT_FATHOM_SECRET),

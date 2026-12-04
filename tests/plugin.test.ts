@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App } from 'obsidian-test-mocks/obsidian';
 import CallNotesSyncPlugin from '../src/main';
 import { CallNotesSyncSettingTab, DEFAULT_FATHOM_SECRET, DEFAULT_SETTINGS, normalizeSettings } from '../src/settings';
+import { addLinkUnderHeading, clock, dailyLine, demoteHeadings, localDate, sanitizeFileName, windowFrom, type Meeting } from '../src/logic';
+import { normalizeState } from '../src/sync';
 import { SPONSORS, bindPro, isPro, onProChange, resetPro } from '../src/pro';
 import manifest from '../manifest.json';
 
@@ -122,5 +124,42 @@ describe('settings and Pro facade', () => {
 		m.fire();
 		expect(calls).toBe(1);
 		expect(SPONSORS.sponsorLogin).toBe('theluckystrike');
+	});
+
+	it('handles CRLF, UTF-8 BOM, Windows paths, NaN inputs, corrupt saved data, and onunload guards', async () => {
+		expect(clock(Number.NaN)).toBe('0:00');
+		expect(clock(-42)).toBe('0:00');
+		expect(clock(65.9)).toBe('1:05');
+
+		expect(localDate('2026-10-08T09:00:00Z', Number.NaN)).toBe('2026-10-08');
+		expect(sanitizeFileName('Weekly Sync', Number.NaN)).toBe('Weekly Sync');
+		expect(windowFrom({ since: '2026-10-08T09:00:00Z', until: null, high: null }, Number.NaN)).toBe('2026-10-06T09:00:00Z');
+
+		expect(demoteHeadings('\uFEFF# Top\r\n\r\n## Sub\r\nBody')).toBe('### Top\n\n#### Sub\nBody');
+
+		const crlfNote = '## Meetings\r\n- 09:00 [[First]]\r\n\r\n## Notes\r\nDone\r\n';
+		expect(addLinkUnderHeading(crlfNote, '## Meetings', '- 10:00 [[Second]]')).toBe('## Meetings\r\n- 09:00 [[First]]\r\n- 10:00 [[Second]]\r\n\r\n## Notes\r\nDone\r\n');
+
+		const m: Meeting = {
+			provider: 'fathom',
+			id: '1',
+			title: 'Sync',
+			date: '2026-10-08T09:00:00Z',
+			durationMin: 15,
+			participants: [],
+			summary: '',
+			actionItems: [],
+			url: '',
+			transcript: null,
+		};
+		expect(dailyLine('Meetings\\2026-10-08 Sync.md', m, 0)).toBe('- 09:00 [[2026-10-08 Sync]]');
+
+		expect(normalizeSettings(['bad'])).toEqual(DEFAULT_SETTINGS);
+		expect(normalizeState(['bad'])).toMatchObject({ meetings: {}, deleted: [], lastSync: null });
+
+		const plugin = await load();
+		plugin.onunload();
+		expect(plugin.pro).toBeNull();
+		expect(isPro()).toBe(false);
 	});
 });

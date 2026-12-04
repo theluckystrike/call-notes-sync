@@ -56,15 +56,15 @@ function normalizeCursor(v: unknown): Cursor {
 
 /** Fills gaps and drops bad values from saved data. */
 export function normalizeState(saved: unknown): SyncState {
-	const s = (typeof saved === 'object' && saved !== null ? saved : {}) as Record<string, unknown>;
+	const s = (typeof saved === 'object' && saved !== null && !Array.isArray(saved) ? saved : {}) as Record<string, unknown>;
 	const meetings: SyncState['meetings'] = {};
-	if (typeof s.meetings === 'object' && s.meetings !== null) {
+	if (typeof s.meetings === 'object' && s.meetings !== null && !Array.isArray(s.meetings)) {
 		for (const [k, v] of Object.entries(s.meetings as Record<string, unknown>)) {
 			const path = typeof v === 'object' && v !== null ? (v as { path?: unknown }).path : null;
 			if (/^fathom:/.test(k) && typeof path === 'string' && path !== '') meetings[k] = { path };
 		}
 	}
-	const cur = (typeof s.cursors === 'object' && s.cursors !== null ? s.cursors : {}) as Record<string, unknown>;
+	const cur = (typeof s.cursors === 'object' && s.cursors !== null && !Array.isArray(s.cursors) ? s.cursors : {}) as Record<string, unknown>;
 	const deleted = Array.isArray(s.deleted) ? (s.deleted as unknown[]).filter((d): d is string => typeof d === 'string').slice(-MAX_DELETED) : [];
 	return {
 		cursors: { fathom: normalizeCursor(cur.fathom) },
@@ -147,21 +147,32 @@ export class SyncService {
 
 	/** A note of ours was deleted: remember the meeting so that it is not made again. */
 	noteDeleted(path: string): void {
+		const norm = path.replace(/\\/g, '/');
+		let changed = false;
 		for (const [key, rec] of Object.entries(this.state.meetings)) {
-			if (rec.path !== path && !rec.path.startsWith(`${path}/`)) continue;
+			if (rec.path !== norm && !rec.path.startsWith(`${norm}/`)) continue;
 			delete this.state.meetings[key];
 			if (!this.state.deleted.includes(key)) this.state.deleted.push(key);
+			changed = true;
 		}
-		this.deps.save();
+		if (changed) this.deps.save();
 	}
 
 	/** A note or a folder of ours moved: follow it. */
 	noteRenamed(oldPath: string, newPath: string): void {
+		const from = oldPath.replace(/\\/g, '/');
+		const to = newPath.replace(/\\/g, '/');
+		let changed = false;
 		for (const rec of Object.values(this.state.meetings)) {
-			if (rec.path === oldPath) rec.path = newPath;
-			else if (rec.path.startsWith(`${oldPath}/`)) rec.path = `${newPath}${rec.path.slice(oldPath.length)}`;
+			if (rec.path === from) {
+				rec.path = to;
+				changed = true;
+			} else if (rec.path.startsWith(`${from}/`)) {
+				rec.path = `${to}${rec.path.slice(from.length)}`;
+				changed = true;
+			}
 		}
-		this.deps.save();
+		if (changed) this.deps.save();
 	}
 
 	/** Makes the plugin forget which notes you deleted. The next sync can make them again. */

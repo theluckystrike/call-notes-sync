@@ -21,11 +21,14 @@ export default class CallNotesSyncPlugin extends Plugin {
 	pro: SponsorsManager | null = null;
 	private settingTab: CallNotesSyncSettingTab | null = null;
 	private saveTimer: number | null = null;
+	private unloaded = false;
 
 	async onload(): Promise<void> {
+		this.unloaded = false;
 		// First: "What's new" reads its state before the settings load (packages/hello). It does not wait.
 		setupHello(this, WHATS_NEW);
 		await this.loadAll();
+		if (this.unloaded) return;
 		// No request here: a request needs a GitHub sign in first (Settings, Pro, Sign in with GitHub).
 		const pro = createGitHubSponsors(this.app, this.manifest.id, SPONSORS, this);
 		pro.init();
@@ -33,6 +36,7 @@ export default class CallNotesSyncPlugin extends Plugin {
 		bindPro(pro);
 		this.register(pro.onChange(() => this.settingTab?.update()));
 		this.app.workspace.onLayoutReady(() => {
+			if (this.unloaded) return;
 			void pro.refresh();
 			this.registerInterval(window.setInterval(() => void pro.refresh(), PRO_TICK_MS));
 		});
@@ -47,8 +51,14 @@ export default class CallNotesSyncPlugin extends Plugin {
 	}
 
 	onunload(): void {
-		if (this.saveTimer !== null) window.clearTimeout(this.saveTimer);
-		void this.saveNow();
+		this.unloaded = true;
+		if (this.saveTimer !== null) {
+			window.clearTimeout(this.saveTimer);
+			this.saveTimer = null;
+		}
+		this.settingTab = null;
+		this.pro = null;
+		void this.saveNow().catch(() => undefined);
 		resetPro();
 	}
 
@@ -60,7 +70,10 @@ export default class CallNotesSyncPlugin extends Plugin {
 				client,
 				options: () => this.options(),
 				now: () => Date.now(),
-				tz: (iso) => -new Date(iso).getTimezoneOffset(),
+				tz: (iso) => {
+					const d = new Date(iso);
+					return Number.isFinite(d.getTime()) ? -d.getTimezoneOffset() : 0;
+				},
 				sleep: (ms) => new Promise((r) => window.setTimeout(r, ms)),
 				save: () => this.scheduleSave(),
 			},
@@ -96,16 +109,22 @@ export default class CallNotesSyncPlugin extends Plugin {
 	}
 
 	private async loadAll(): Promise<void> {
-		const raw = (await this.loadData()) as { settings?: Partial<CallNotesSyncSettings>; state?: unknown } | null;
-		this.settings = normalizeSettings(raw?.settings);
-		this.service = this.makeService(normalizeState(raw?.state));
+		let raw: unknown = null;
+		try {
+			raw = await this.loadData();
+		} catch {
+			raw = null;
+		}
+		const obj = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? (raw as { settings?: unknown; state?: unknown }) : null;
+		this.settings = normalizeSettings(obj?.settings);
+		this.service = this.makeService(normalizeState(obj?.state));
 	}
 
 	private scheduleSave(): void {
-		if (this.saveTimer !== null) return;
+		if (this.unloaded || this.saveTimer !== null) return;
 		this.saveTimer = window.setTimeout(() => {
 			this.saveTimer = null;
-			void this.saveNow();
+			if (!this.unloaded) void this.saveNow().catch(() => undefined);
 		}, SAVE_DELAY_MS);
 	}
 

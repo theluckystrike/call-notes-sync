@@ -183,7 +183,8 @@ const p2 = (n: number): string => String(n).padStart(2, '0');
 
 /** The meeting time moved by tzMin minutes (local time = UTC + tzMin), as a Date whose UTC fields are the local fields. */
 function shifted(iso: string, tzMin: number): Date {
-	return new Date(Date.parse(iso) + tzMin * 60_000);
+	const offset = Number.isFinite(tzMin) ? tzMin : 0;
+	return new Date(Date.parse(iso) + offset * 60_000);
 }
 
 /** Local date of a meeting as YYYY-MM-DD. */
@@ -225,11 +226,12 @@ const RESERVED = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 
 /** A file name that is safe on desktop and phone and cannot break a link: no path characters, no # ^ [ ], no reserved names. */
 export function sanitizeFileName(raw: string, max: number = MAX_NAME): string {
+	const limit = Number.isFinite(max) && max >= 1 ? Math.floor(max) : MAX_NAME;
 	let s = Array.from(raw.normalize('NFC'), (c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c)).join('');
 	s = s.replace(/[:|]/g, ' - ').replace(/[\\/*?"<>#^[\]]/g, ' ');
 	s = s.replace(/\s+/g, ' ').replace(/ -(?: -)+ /g, ' - ');
 	s = s.replace(/^(?:\s*-\s+)+|(?:\s+-\s*)+$/g, '').replace(/^[\s.]+|[\s.]+$/g, '');
-	s = Array.from(s).slice(0, Math.max(1, max)).join('').replace(/[\s.]+$/g, '');
+	s = Array.from(s).slice(0, limit).join('').replace(/[\s.]+$/g, '');
 	if (s === '') return 'Untitled';
 	return RESERVED.test(s) ? `_${s}` : s;
 }
@@ -298,7 +300,8 @@ export function renderFrontmatter(m: Meeting, extra: string[] = []): string {
 
 /** Headings of service text are moved down so that the highest one is level 3. The note keeps one level 1 and its own level 2 headings. */
 export function demoteHeadings(md: string): string {
-	const lines = md.split('\n');
+	const cleaned = (md.startsWith('\uFEFF') ? md.slice(1) : md).replace(/\r\n?/g, '\n');
+	const lines = cleaned.split('\n');
 	const levels: (number | null)[] = [];
 	let fence = false;
 	for (const line of lines) {
@@ -308,7 +311,7 @@ export function demoteHeadings(md: string): string {
 	}
 	const found = levels.filter((l): l is number => l !== null);
 	const shift = found.length === 0 ? 0 : Math.max(0, 3 - Math.min(...found));
-	if (shift === 0) return md;
+	if (shift === 0) return cleaned;
 	return lines.map((line, i) => (levels[i] === null ? line : `${'#'.repeat(Math.min(6, (levels[i] ?? 1) + shift))}${line.replace(/^#+/, '')}`)).join('\n');
 }
 
@@ -327,9 +330,10 @@ export function renderActions(items: ActionItem[]): string {
 
 /** "m:ss" or "h:mm:ss". */
 export function clock(sec: number): string {
-	const h = Math.floor(sec / 3600);
-	const mm = Math.floor((sec % 3600) / 60);
-	const ss = sec % 60;
+	const s = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0;
+	const h = Math.floor(s / 3600);
+	const mm = Math.floor((s % 3600) / 60);
+	const ss = s % 60;
 	return h > 0 ? `${h}:${p2(mm)}:${p2(ss)}` : `${mm}:${p2(ss)}`;
 }
 
@@ -448,7 +452,7 @@ export function extraProperties(m: Meeting, o: { tzMin: number; tags?: string; p
 	if (tags.length > 0) lines.push('tags:', ...tags.map((t) => `  - ${JSON.stringify(t)}`));
 	const names: string[] = [];
 	const list = (items: string[]): string[] => (items.length === 0 ? [] : items.map((i) => `  - ${q(i)}`));
-	for (const raw of (o.props ?? '').split('\n').slice(0, 200)) {
+	for (const raw of (o.props ?? '').split(/\r?\n/).slice(0, 200)) {
 		if (names.length === MAX_PROPS) break;
 		const cut = raw.indexOf(':');
 		if (cut < 0) continue;
@@ -540,7 +544,8 @@ const maxIso = (a: string | null, b: string | null): string | null => (a === nul
 export function windowFrom(c: Cursor, overlapMs: number = CURSOR_OVERLAP_MS): string | null {
 	if (c.since === null) return null;
 	const t = Date.parse(c.since);
-	return Number.isFinite(t) ? isoStamp(t - overlapMs) : null;
+	const overlap = Number.isFinite(overlapMs) && overlapMs >= 0 ? overlapMs : CURSOR_OVERLAP_MS;
+	return Number.isFinite(t) ? isoStamp(Math.max(0, t - overlap)) : null;
 }
 
 /**
@@ -571,12 +576,14 @@ export function dailyNotePath(m: Meeting, folder: string, format: string, tzMin:
 
 /** Adds one line to the end of the section under heading, or a new section at the end. The same line is never added twice. */
 export function addLinkUnderHeading(text: string, heading: string, line: string): string {
-	if (text.split(/\r?\n/).some((l) => l.trim() === line.trim())) return text;
-	const lines = text.split('\n');
-	const at = lines.findIndex((l) => l.trim() === heading.trim());
-	if (at < 0) return `${text.replace(/\s+$/, '')}${text.trim() === '' ? '' : '\n\n'}${heading}\n\n${line}\n`;
+	const eol = text.includes('\r\n') ? '\r\n' : '\n';
+	const h = heading.trim() || DEFAULT_DAILY_HEADING;
+	const lines = text.split(/\r?\n/);
+	if (lines.some((l) => l.trim() === line.trim())) return text;
+	const at = lines.findIndex((l) => l.trim() === h);
+	if (at < 0) return `${text.replace(/\s+$/, '')}${text.trim() === '' ? '' : `${eol}${eol}`}${h}${eol}${eol}${line}${eol}`;
 	let end = lines.length;
-	const level = /^#+/.exec(heading.trim())?.[0].length ?? 2;
+	const level = /^#+/.exec(h)?.[0].length ?? 2;
 	for (let i = at + 1; i < lines.length; i++) {
 		const m = /^(#+)\s/.exec(lines[i] ?? '');
 		if (m && (m[1] ?? '').length <= level) {
@@ -587,12 +594,12 @@ export function addLinkUnderHeading(text: string, heading: string, line: string)
 	let ins = end;
 	while (ins > at + 1 && (lines[ins - 1] ?? '').trim() === '') ins--;
 	lines.splice(ins, 0, line);
-	return lines.join('\n');
+	return lines.join(eol);
 }
 
 /** The wiki link line for a meeting note in the daily note. */
 export function dailyLine(notePath: string, m: Meeting, tzMin: number): string {
-	const base = notePath.replace(/^.*\//, '').replace(/\.md$/i, '');
+	const base = notePath.replace(/^.*[/\\]/, '').replace(/\.md$/i, '');
 	return `- ${localTime(m.date, tzMin)} [[${base}]]`;
 }
 
